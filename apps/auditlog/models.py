@@ -13,6 +13,8 @@ class AuditAction(models.TextChoices):
     INCIDENT_RESOLVED = "incident_resolved", "Incident resolved"
     INCIDENTS_BULK_UPDATED = "incidents_bulk_updated", "Incidents bulk updated"
     GROUPS_REGROUPED = "groups_regrouped", "Error groups regrouped"
+    DEPLOYMENT_RECORDED = "deployment_recorded", "Deployment recorded"
+    FIX_VERIFIED = "fix_verified", "Incident fix verified"
 
 
 class AuditLog(UUIDModel):

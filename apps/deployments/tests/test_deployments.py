@@ -186,3 +186,30 @@ class DeploymentsApiTestCase(TestCase):
         )
         self.assertIn("Successfully recorded deployment", out.getvalue())
         self.assertTrue(Deployment.objects.filter(release__version="v3.0.0").exists())
+
+    def test_record_deployment_with_version_alias_and_audit_log(self):
+        from apps.auditlog.models import AuditAction, AuditLog
+
+        response = self.client.post(
+            "/api/v1/deployments/",
+            data={
+                "version": "v3.1.0",
+                "environment": "production",
+                "commit_sha": "a1b2c3d4e5",
+                "commit_message": "feat: accept version alias",
+                "pull_request_number": 99,
+                "deployed_by": "ci-bot@acme.com",
+            },
+            HTTP_X_API_KEY=self.raw_key,
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(Deployment.objects.filter(release__version="v3.1.0").exists())
+
+        # Verify audit log was recorded
+        audit = AuditLog.objects.filter(
+            organization=self.org,
+            action=AuditAction.DEPLOYMENT_RECORDED,
+        ).first()
+        self.assertIsNotNone(audit)
+        self.assertIn("v3.1.0", audit.target)

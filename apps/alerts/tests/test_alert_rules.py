@@ -426,3 +426,26 @@ class NonObjectBodyTests(AlertSetupMixin):
                 )
                 self.assertEqual(response.status_code, 400)
                 self.assertFalse(response.data["success"])
+
+    def test_root_alerts_endpoint_supports_list_and_create(self):
+        # Test creating rule via root POST /api/v1/alerts/
+        response = self.owner.post(
+            "/api/v1/alerts/",
+            {
+                "project": self.project_id,
+                "name": "Root Alert Rule",
+                "condition": {"severity": "critical"},
+                "channel": "email",
+                "target": "root-alert@example.io",
+                "cooldown_minutes": 20,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        rule_id = response.data["data"]["rule"]["id"]
+
+        # Test listing rules via root GET /api/v1/alerts/
+        list_res = self.owner.get("/api/v1/alerts/")
+        self.assertEqual(list_res.status_code, 200)
+        rules = list_res.data["data"]["rules"]
+        self.assertTrue(any(r["id"] == rule_id for r in rules))

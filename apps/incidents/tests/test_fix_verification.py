@@ -58,6 +58,15 @@ class FixVerificationAndAutoReopenTestCase(TestCase):
         self.assertIn("c0ffee123", timeline.first().content)
         self.assertIn("pool size bumped to 50", timeline.first().content)
 
+        from apps.auditlog.models import AuditAction, AuditLog
+
+        audit = AuditLog.objects.filter(
+            organization=self.org,
+            action=AuditAction.FIX_VERIFIED,
+        ).first()
+        self.assertIsNotNone(audit)
+        self.assertIn("v1.4.3", audit.target)
+
     def test_verify_fix_with_auto_resolve(self):
         self.client.force_authenticate(user=self.user)
         response = self.client.post(

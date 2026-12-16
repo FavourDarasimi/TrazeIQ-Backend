@@ -52,11 +52,14 @@ class DeploymentRecordView(APIView):
     def post(self, request):
         raw_key = request.headers.get("X-API-Key")
         project = None
+        api_key_obj = None
 
         if raw_key:
             project = _resolve_project_from_key(raw_key)
             if project is None:
                 raise NotAuthenticated("Invalid API key.")
+            digest = hash_api_key(raw_key.strip())
+            api_key_obj = ProjectApiKey.objects.filter(api_key_hash=digest).select_related("created_by").first()
         elif request.user and request.user.is_authenticated and hasattr(request.user, "email"):
             # Authenticated via user JWT/session
             pass
@@ -86,11 +89,33 @@ class DeploymentRecordView(APIView):
             commit_url=data.get("commit_url", ""),
             pull_request_url=data.get("pull_request_url", ""),
             pull_request_title=data.get("pull_request_title", ""),
+            pull_request_number=data.get("pull_request_number"),
+            deployed_by=data.get("deployed_by", ""),
             deployed_at=data.get("deployed_at"),
             metadata=data.get("metadata", {}),
             auto_resolve_incidents=data.get("auto_resolve", False),
             verified_incidents=data.get("verified_incidents", []),
         )
+
+        # Audit log for compliance & tracking
+        actor = None
+        if request.user and request.user.is_authenticated and hasattr(request.user, "email"):
+            actor = request.user
+        elif api_key_obj and getattr(api_key_obj, "created_by", None):
+            actor = api_key_obj.created_by
+        elif project and getattr(project, "organization", None) and getattr(project.organization, "owner", None):
+            actor = project.organization.owner
+
+        if actor and project:
+            from apps.auditlog.models import AuditAction
+            from apps.auditlog.services import record_audit_log
+
+            record_audit_log(
+                actor=actor,
+                organization=project.organization,
+                action=AuditAction.DEPLOYMENT_RECORDED,
+                target=f"Deployment {deployment.release.version} ({deployment.environment}) in {project.name}",
+            )
 
         return api_success(
             data={"deployment": DeploymentOutputSerializer(deployment).data},

@@ -520,6 +520,13 @@ class VerifyFixView(APIView):
             auto_resolve=data.get("auto_resolve", False),
         )
 
+        record_audit_log(
+            actor=request.user,
+            organization=incident.project.organization,
+            action=AuditAction.FIX_VERIFIED,
+            target=f"Incident #{incident.id} fix verified in release {data['release']}",
+        )
+
         events = latest_events_by_id([updated])
         return api_success(
             data={

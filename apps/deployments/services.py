@@ -31,6 +31,8 @@ def record_deployment(
     commit_url: str = "",
     pull_request_url: str = "",
     pull_request_title: str = "",
+    pull_request_number: int | None = None,
+    deployed_by: str = "",
     deployed_at=None,
     metadata: dict | None = None,
     auto_resolve_incidents: bool = False,
@@ -45,6 +47,10 @@ def record_deployment(
     deployed_at = deployed_at or timezone.now()
     env = environment or project.environment or "production"
     meta = dict(metadata or {})
+    if pull_request_number is not None:
+        meta["pull_request_number"] = pull_request_number
+    if deployed_by:
+        meta["deployed_by"] = deployed_by
 
     # 1. Get or create the Release record
     release, _created = Release.objects.get_or_create(
@@ -115,6 +121,17 @@ def record_deployment(
                         notes="Automated verification from deploy marker",
                         auto_resolve=auto_resolve_incidents,
                     )
+                    from apps.auditlog.models import AuditAction
+                    from apps.auditlog.services import record_audit_log
+
+                    owner = getattr(project.organization, "owner", None)
+                    if owner:
+                        record_audit_log(
+                            actor=owner,
+                            organization=project.organization,
+                            action=AuditAction.FIX_VERIFIED,
+                            target=f"Incident #{candidate.id} fix auto-verified via commit in release {release.version}",
+                        )
                 except Exception as exc:
                     logger.warning("Failed to verify incident %s on deploy: %s", candidate.pk, exc)
 

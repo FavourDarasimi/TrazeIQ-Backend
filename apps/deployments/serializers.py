@@ -44,7 +44,8 @@ class DeploymentInputSerializer(serializers.Serializer):
     """Input payload for recording a deployment marker (CLI, SDK, CI/CD)."""
 
     project_id = serializers.UUIDField(required=False)
-    release = serializers.CharField(max_length=128)
+    release = serializers.CharField(max_length=128, required=False, allow_blank=True)
+    version = serializers.CharField(max_length=128, required=False, allow_blank=True)
     environment = serializers.CharField(
         required=False, allow_blank=True, max_length=32, default="production"
     )
@@ -71,6 +72,12 @@ class DeploymentInputSerializer(serializers.Serializer):
     pull_request_title = serializers.CharField(
         required=False, allow_blank=True, max_length=255, default=""
     )
+    pull_request_number = serializers.IntegerField(
+        required=False, allow_null=True, default=None
+    )
+    deployed_by = serializers.CharField(
+        required=False, allow_blank=True, max_length=255, default=""
+    )
     deployed_at = serializers.DateTimeField(required=False)
     metadata = serializers.JSONField(required=False, default=dict)
     auto_resolve = serializers.BooleanField(required=False, default=False)
@@ -79,3 +86,12 @@ class DeploymentInputSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+
+    def validate(self, attrs):
+        rel = (attrs.get("release") or attrs.get("version") or "").strip()
+        if not rel:
+            raise serializers.ValidationError(
+                {"release": ["Either 'release' or 'version' is required."]}
+            )
+        attrs["release"] = rel
+        return attrs

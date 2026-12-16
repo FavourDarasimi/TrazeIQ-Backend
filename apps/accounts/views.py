@@ -46,6 +46,7 @@ from .services import (
     resolve_account_email,
     rotate_refresh_token,
     tokens_for,
+    verify_password_reset_otp,
     verify_registration_otp,
 )
 from .selectors import user_exists
@@ -482,6 +483,39 @@ class ForgotPasswordView(_AuthView):
         forgot_password(email=serializer.validated_data["email"])
         # Do not reveal whether the address has an account.
         return api_success(message="If this account exists, a reset code was sent.")
+
+
+class PasswordResetVerifyOTPView(_AuthView):
+    throttle_scope = "auth_reset"
+
+    @extend_schema(
+        tags=["auth"],
+        summary="Verify a password reset code",
+        description="Verify a password reset OTP without consuming it, confirming validity before prompt for new password.",
+        request=VerifyOTPSerializer,
+        responses={
+            200: envelope_schema("ResetVerifyOk"),
+            400: envelope_schema("ResetVerifyError", error=True),
+        },
+    )
+    def post(self, request):
+        serializer = VerifyOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        ok, reason = verify_password_reset_otp(
+            email=data["email"], code=data["otp"]
+        )
+        if not ok:
+            return api_error(
+                ErrorCode.otp(reason),
+                _otp_message(reason),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return api_success(
+            data={"valid": True, "reset_token": data["otp"]},
+            message="Code verified. Enter your new password.",
+        )
 
 
 class ResetPasswordView(_AuthView):

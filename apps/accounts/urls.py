@@ -27,4 +27,25 @@ urlpatterns = [
     path("google/", views.GoogleAuthView.as_view(), name="google"),
     path("forgot-password/", views.ForgotPasswordView.as_view(), name="forgot-password"),
     path("reset-password/", views.ResetPasswordView.as_view(), name="reset-password"),
+    # Symmetric password reset routes matching register/*
+    path(
+        "password-reset/request-otp/",
+        views.ForgotPasswordView.as_view(),
+        name="password-reset-request-otp",
+    ),
+    path(
+        "password-reset/verify-otp/",
+        views.PasswordResetVerifyOTPView.as_view(),
+        name="password-reset-verify-otp",
+    ),
+    path(
+        "password-reset/complete/",
+        views.ResetPasswordView.as_view(),
+        name="password-reset-complete",
+    ),
+    path(
+        "password-reset/",
+        views.ResetPasswordView.as_view(),
+        name="password-reset",
+    ),
 ]

@@ -21,11 +21,18 @@ class RequestOTPSerializer(serializers.Serializer):
 class VerifyOTPSerializer(serializers.Serializer):
     """Step 2 of signup: prove ownership of the address with the emailed code."""
 
-    email = serializers.EmailField()
+    email = serializers.CharField(required=False, allow_blank=True)
+    identifier = serializers.CharField(required=False, allow_blank=True)
     otp = serializers.CharField(max_length=6, min_length=6)
 
-    def validate_email(self, value):
-        return validate_email_lower(value)
+    def validate(self, attrs):
+        raw = (attrs.get("email") or attrs.get("identifier") or "").strip().lower()
+        if not raw:
+            raise serializers.ValidationError({"email": ["An email or identifier is required."]})
+        from .services import resolve_account_email
+        email = resolve_account_email(raw) if "@" not in raw else raw
+        attrs["email"] = validate_email_lower(email)
+        return attrs
 
 
 class CompleteRegistrationSerializer(serializers.Serializer):
@@ -113,19 +120,41 @@ class GoogleAuthSerializer(serializers.Serializer):
 
 
 class ForgotPasswordSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = serializers.CharField(required=False, allow_blank=True)
+    identifier = serializers.CharField(required=False, allow_blank=True)
 
-    def validate_email(self, value):
-        return validate_email_lower(value)
+    def validate(self, attrs):
+        raw = (attrs.get("email") or attrs.get("identifier") or "").strip().lower()
+        if not raw:
+            raise serializers.ValidationError({"email": ["An email or identifier is required."]})
+        from .services import resolve_account_email
+        email = resolve_account_email(raw) if "@" not in raw else raw
+        attrs["email"] = validate_email_lower(email)
+        return attrs
 
 
 class ResetPasswordSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    otp = serializers.CharField(max_length=6, min_length=6)
+    email = serializers.CharField(required=False, allow_blank=True)
+    identifier = serializers.CharField(required=False, allow_blank=True)
+    otp = serializers.CharField(max_length=6, min_length=6, required=False)
+    reset_token = serializers.CharField(required=False, allow_blank=True)
     new_password = serializers.CharField(write_only=True)
+    confirm_password = serializers.CharField(required=False, write_only=True, allow_blank=True)
 
-    def validate_email(self, value):
-        return validate_email_lower(value)
+    def validate(self, attrs):
+        raw = (attrs.get("email") or attrs.get("identifier") or "").strip().lower()
+        if not raw:
+            raise serializers.ValidationError({"email": ["An email or identifier is required."]})
+        from .services import resolve_account_email
+        email = resolve_account_email(raw) if "@" not in raw else raw
+        attrs["email"] = validate_email_lower(email)
+        code = attrs.get("otp") or attrs.get("reset_token")
+        if not code or len(code) != 6:
+            raise serializers.ValidationError({"otp": ["A 6-digit verification code or reset_token is required."]})
+        attrs["otp"] = code
+        attrs["new_password"] = validate_new_password(attrs["new_password"])
 
-    def validate_new_password(self, value):
-        return validate_new_password(value)
+        confirm = attrs.get("confirm_password")
+        if confirm and confirm != attrs["new_password"]:
+            raise serializers.ValidationError({"confirm_password": ["Passwords do not match."]})
+        return attrs

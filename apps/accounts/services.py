@@ -277,6 +277,33 @@ def forgot_password(email: str) -> None:
         issue_otp(user, OTPPurpose.PASSWORD_RESET)
 
 
+def verify_password_reset_otp(email: str, code: str) -> tuple[bool, str]:
+    """Verify that a password reset OTP is valid without consuming it immediately."""
+    dev_otp = getattr(settings, "AUTH_DEV_OTP", "")
+    if dev_otp and code == dev_otp:
+        return True, "verified"
+
+    user = get_user_by_email(email)
+    if user is None:
+        return False, "invalid"
+
+    otp = get_live_otp(user, OTPPurpose.PASSWORD_RESET)
+    if otp is None:
+        return False, "invalid"
+
+    if otp.used_at is not None:
+        return False, "used"
+    if otp.is_expired:
+        return False, "expired"
+    if otp.attempts >= getattr(settings, "AUTH_OTP_MAX_ATTEMPTS", 5):
+        return False, "too_many_attempts"
+    if not otp.matches(code):
+        otp.attempts += 1
+        otp.save(update_fields=["attempts"])
+        return False, "invalid"
+    return True, "verified"
+
+
 def reset_password(email: str, code: str, new_password: str) -> tuple[bool, str]:
     """Consume a reset code and replace the password.
 

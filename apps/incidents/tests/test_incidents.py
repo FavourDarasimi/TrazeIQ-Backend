@@ -123,6 +123,71 @@ class IncidentListTests(IncidentSetupMixin, TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+class IncidentPaginationTests(IncidentSetupMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.add_event(message="fatal one", level="fatal")  # critical
+        self.add_event(message="error two", level="error")  # high
+        self.add_event(message="warning three", level="warning")  # medium
+
+    def test_default_page_returns_metadata_and_full_summary(self):
+        response = self.list_incidents()
+        data = response.data["data"]
+        self.assertEqual(len(data["incidents"]), 3)
+        self.assertEqual(data["pagination"]["page"], 1)
+        self.assertEqual(data["pagination"]["page_size"], 50)
+        self.assertEqual(data["pagination"]["total"], 3)
+        self.assertEqual(data["pagination"]["pages"], 1)
+        self.assertFalse(data["pagination"]["has_next"])
+        self.assertFalse(data["pagination"]["has_previous"])
+        self.assertEqual(
+            data["summary"], {"open": 3, "critical": 1, "high": 1}
+        )
+
+    def test_paginates_without_changing_summary_counts(self):
+        first = self.list_incidents(page_size=2)
+        data = first.data["data"]
+        self.assertEqual(len(data["incidents"]), 2)
+        self.assertEqual(data["pagination"]["pages"], 2)
+        self.assertTrue(data["pagination"]["has_next"])
+        self.assertFalse(data["pagination"]["has_previous"])
+        self.assertEqual(
+            data["summary"], {"open": 3, "critical": 1, "high": 1}
+        )
+
+        second = self.list_incidents(page_size=2, page=2)
+        data = second.data["data"]
+        self.assertEqual(len(data["incidents"]), 1)
+        self.assertTrue(data["pagination"]["has_previous"])
+        self.assertFalse(data["pagination"]["has_next"])
+        self.assertEqual(
+            data["summary"], {"open": 3, "critical": 1, "high": 1}
+        )
+        first_ids = {row["id"] for row in first.data["data"]["incidents"]}
+        second_ids = {row["id"] for row in data["incidents"]}
+        self.assertTrue(first_ids.isdisjoint(second_ids))
+
+    def test_summary_respects_active_filters(self):
+        response = self.list_incidents(status="resolved")
+        data = response.data["data"]
+        self.assertEqual(data["incidents"], [])
+        self.assertEqual(
+            data["summary"], {"open": 0, "critical": 0, "high": 0}
+        )
+
+    def test_invalid_pagination_params_are_400(self):
+        for params, field in (
+            ({"page": "0"}, "page"),
+            ({"page": "abc"}, "page"),
+            ({"page_size": "0"}, "page_size"),
+            ({"page_size": "101"}, "page_size"),
+        ):
+            response = self.list_incidents(**params)
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.data["error"]["code"], "VALIDATION_FAILED")
+            self.assertIn(field, response.data["error"]["fields"])
+
+
 class IncidentDetailTests(IncidentSetupMixin, TestCase):
     def test_detail_includes_stacktrace_and_counts(self):
         self.add_event(message="KeyError: boom")
@@ -228,17 +293,39 @@ class IncidentOpenUniquenessTests(IncidentSetupMixin, TestCase):
                 status=Incident.Status.OPEN,
             )
 
-    def test_resolve_then_reingest_opens_a_new_incident(self):
+    def test_resolve_then_reingest_reopens_the_same_incident(self):
         self.add_event(message="KeyError: boom")
         incident_id = self.list_incidents().data["data"]["incidents"][0]["id"]
         resolve = self.client.post(f"/api/v1/incidents/{incident_id}/resolve/")
         self.assertEqual(resolve.status_code, 200)
-        # Resolving frees the group: the next occurrence reopens fresh.
+        # Resolving frees the group: the next occurrence reopens it rather
+        # than creating a second ticket for the same error group.
         self.add_event(message="KeyError: boom")
         incidents = self.list_incidents().data["data"]["incidents"]
-        self.assertEqual(len(incidents), 2)
-        statuses = sorted(i["status"] for i in incidents)
-        self.assertEqual(statuses, ["open", "resolved"])
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["id"], incident_id)
+        self.assertEqual(incidents[0]["status"], "open")
+        self.assertEqual(incidents[0]["error_group"]["count"], 2)
+
+    def test_ignored_incident_is_reused_not_duplicated(self):
+        self.add_event(message="KeyError: boom")
+        incident = self.list_incidents().data["data"]["incidents"][0]
+        incident_id = incident["id"]
+        ignored = self.client.patch(
+            f"/api/v1/incidents/{incident_id}/",
+            {"status": "ignored"},
+            format="json",
+        )
+        self.assertEqual(ignored.status_code, 200)
+
+        second = self.add_event(message="KeyError: boom")
+        self.assertEqual(second.status_code, 201)
+
+        incidents = self.list_incidents().data["data"]["incidents"]
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["id"], incident_id)
+        self.assertEqual(incidents[0]["status"], "ignored")
+        self.assertEqual(incidents[0]["error_group"]["count"], 2)
 
 class UnknownApiUrlTests(TestCase):
     """Unmounted API paths return the JSON envelope, never Django HTML.

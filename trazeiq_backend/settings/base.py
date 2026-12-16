@@ -358,10 +358,24 @@ LOGGING = {
     },
 }
 
+# ---- Data retention ----
+# Age-based purge windows for manage.py purge_retention. 0 disables that
+# category (keep forever). Terminal incidents are only removed after their
+# window; active incidents and their groups are never deleted.
+EVENT_RETENTION_DAYS = env.int("EVENT_RETENTION_DAYS", default=90)
+INCIDENT_RETENTION_DAYS = env.int("INCIDENT_RETENTION_DAYS", default=180)
+NOTIFICATION_RETENTION_DAYS = env.int("NOTIFICATION_RETENTION_DAYS", default=90)
+ALERT_LOG_RETENTION_DAYS = env.int("ALERT_LOG_RETENTION_DAYS", default=180)
+AUDIT_LOG_RETENTION_DAYS = env.int("AUDIT_LOG_RETENTION_DAYS", default=365)
+RETENTION_BATCH_SIZE = env.int("RETENTION_BATCH_SIZE", default=5000)
+
 # ---- Background jobs ----
 # Removed: this project used to run AI analysis and alert dispatch on a
 # Celery worker (Redis broker). Single-process hosting plans don't allow a
-# worker process, so everything now runs synchronously in the request path
-# (see apps.ai.services.run_analysis_sync and
-# apps.alerts.services.enqueue_alert_evaluation). No CELERY_* settings remain.
-# Redis is still optional for the Django cache via DJANGO_REDIS_URL.
+# worker process, so best-effort side effects (Pusher publish, alert
+# evaluation/dispatch) now run on a small bounded in-process worker pool
+# (trazeiq_backend.tasks). No CELERY_* settings remain. Redis is still
+# optional for the Django cache via DJANGO_REDIS_URL.
+SIDE_EFFECTS_ASYNC = env.bool("SIDE_EFFECTS_ASYNC", default=True)
+SIDE_EFFECT_WORKERS = env.int("SIDE_EFFECT_WORKERS", default=4)
+SIDE_EFFECT_QUEUE_SIZE = env.int("SIDE_EFFECT_QUEUE_SIZE", default=1000)

@@ -17,6 +17,7 @@ from apps.alerts.services import enqueue_alert_evaluation
 from apps.auditlog.models import AuditAction
 from apps.auditlog.services import record_audit_log
 from apps.realtime.services import publish_incident_event
+from trazeiq_backend.pagination import pagination_payload, parse_pagination
 from trazeiq_backend.requests import body_as_dict
 from trazeiq_backend.responses import api_success, envelope_schema
 
@@ -144,7 +145,8 @@ class IncidentListView(APIView):
             "Incidents from every project in the caller's organizations, "
             "most recently-active first. Filter by status, severity or "
             "project, or free-text search across the error-group title and "
-            "event message/service/endpoint."
+            "event message/service/endpoint. Results are paginated with "
+            "page/page_size; summary counts cover the full filtered set."
         ),
         parameters=[
             inline_serializer(
@@ -158,6 +160,10 @@ class IncidentListView(APIView):
                     ),
                     "project": serializers.UUIDField(required=False),
                     "search": serializers.CharField(required=False),
+                    "page": serializers.IntegerField(required=False, min_value=1),
+                    "page_size": serializers.IntegerField(
+                        required=False, min_value=1, max_value=100
+                    ),
                 },
             )
         ],
@@ -167,7 +173,26 @@ class IncidentListView(APIView):
                 payload=inline_serializer(
                     "IncidentListData",
                     fields={
-                        "incidents": IncidentOutputSerializer(many=True)
+                        "incidents": IncidentOutputSerializer(many=True),
+                        "pagination": inline_serializer(
+                            "IncidentListPagination",
+                            fields={
+                                "page": serializers.IntegerField(),
+                                "page_size": serializers.IntegerField(),
+                                "total": serializers.IntegerField(),
+                                "pages": serializers.IntegerField(),
+                                "has_next": serializers.BooleanField(),
+                                "has_previous": serializers.BooleanField(),
+                            },
+                        ),
+                        "summary": inline_serializer(
+                            "IncidentListSummary",
+                            fields={
+                                "open": serializers.IntegerField(),
+                                "critical": serializers.IntegerField(),
+                                "high": serializers.IntegerField(),
+                            },
+                        ),
                     },
                 ),
             ),
@@ -205,6 +230,7 @@ class IncidentListView(APIView):
         if search == "":
             search = None
 
+        page, page_size = parse_pagination(query)
         incidents = list_incidents_for_user(
             request.user,
             status=query.get("status"),
@@ -212,12 +238,24 @@ class IncidentListView(APIView):
             project_id=project_id,
             search=search,
         )
-        events = latest_events_by_id(incidents)
+        total = incidents.count()
+        start = (page - 1) * page_size
+        page_incidents = list(incidents[start : start + page_size])
+        events = latest_events_by_id(page_incidents)
+        summary = {
+            "open": incidents.filter(status=Incident.Status.OPEN).count(),
+            "critical": incidents.filter(
+                severity=Incident.Severity.CRITICAL
+            ).count(),
+            "high": incidents.filter(severity=Incident.Severity.HIGH).count(),
+        }
         return api_success(
             data={
                 "incidents": IncidentOutputSerializer(
-                    incidents, many=True, context={"events": events}
-                ).data
+                    page_incidents, many=True, context={"events": events}
+                ).data,
+                "pagination": pagination_payload(page, page_size, total),
+                "summary": summary,
             }
         )
 

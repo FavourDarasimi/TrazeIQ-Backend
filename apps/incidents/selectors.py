@@ -65,7 +65,7 @@ def list_incidents_for_user(
         search_q = build_incident_search_q(search[:300])
         if search_q:
             qs = qs.filter(search_q).distinct()
-    return _with_latest_event(qs).order_by("-error_group__last_seen")
+    return _with_latest_event(qs).order_by("-error_group__last_seen", "-id")
 
 
 def get_incident_for_user(incident_id: UUID, user):

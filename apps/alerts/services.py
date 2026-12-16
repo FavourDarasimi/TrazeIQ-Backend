@@ -2,13 +2,14 @@
 
 The evaluation chain, all best-effort for the caller:
 
-    enqueue_alert_evaluation (this module, synchronous)
+    enqueue_alert_evaluation (this module, queued off the request path)
       -> evaluate_incident (this module)
            -> one AlertLog row per matched rule out of cooldown
 
 ``enqueue_alert_evaluation`` is the hook callers (ingestion, incident PATCH)
-use — evaluation is cheap DB work plus best-effort dispatches, so it runs
-inline; any failure degrades to "no alerts" instead of failing the request.
+use. It hands the incident id to the bounded background worker so slow
+Slack/webhook/email dispatches never add latency to the request; any failure
+degrades to "no alerts" instead of failing the request.
 """
 
 import logging
@@ -18,6 +19,7 @@ from uuid import UUID
 from django.utils import timezone
 
 from apps.incidents.models import Incident
+from trazeiq_backend.tasks import defer
 
 from .models import AlertLog, AlertRule
 
@@ -76,14 +78,7 @@ def evaluate_incident(incident: Incident) -> int:
     return dispatches
 
 
-def enqueue_alert_evaluation(incident_id: UUID) -> None:
-    """Evaluate the incident's alert rules synchronously.
-
-    No worker queue: matching is cheap DB work and each dispatch is already
-    best-effort, so this runs inline in the request path. Never raises — any
-    failure is swallowed+logged so ingestion (and incident PATCH) never 500
-    because of alerts.
-    """
+def _evaluate_incident_by_id(incident_id: UUID) -> None:
     try:
         incident = Incident.objects.select_related("project").get(pk=incident_id)
     except Incident.DoesNotExist:
@@ -106,3 +101,13 @@ def enqueue_alert_evaluation(incident_id: UUID) -> None:
             dispatches,
             incident_id,
         )
+
+
+def enqueue_alert_evaluation(incident_id: UUID) -> None:
+    """Queue alert-rule evaluation for the incident.
+
+    The lookup, matching and outbound dispatches run in the background worker
+    (inline in test mode). Never raises — a full queue or bad channel must not
+    fail ingestion or an incident update.
+    """
+    defer(_evaluate_incident_by_id, incident_id)

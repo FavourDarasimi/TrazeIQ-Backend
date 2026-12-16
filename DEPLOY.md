@@ -92,10 +92,33 @@ then gunicorn as above. Point a load-balancer health probe at
 
 ## 5. Know your limits (single-process design)
 
-- No worker: alert dispatch runs **synchronously** in the request path.
-  Outbound calls (Slack/webhook) are capped by `SLACK_API_TIMEOUT_SECONDS`
-  / `DISPATCH_TIMEOUT_SECONDS` (default 5s), so gunicorn `--timeout 60`
-  has ample headroom.
+- No external worker: Pusher publishing and alert evaluation/dispatch run on
+  a bounded in-process thread pool so third-party latency stays off the
+  request path. Tune with `SIDE_EFFECT_WORKERS` (default 4) and
+  `SIDE_EFFECT_QUEUE_SIZE` (default 1000); `SIDE_EFFECTS_ASYNC=False` runs
+  them inline. Work is best-effort: queued tasks are lost on process restart
+  and a full queue drops new tasks with a warning. Outbound calls are still
+  capped by `SLACK_API_TIMEOUT_SECONDS` / `DISPATCH_TIMEOUT_SECONDS`
+  (default 5s), so gunicorn `--timeout 60` has ample headroom.
+- Storage grows until retention runs: schedule `manage.py purge_retention`
+  daily (see below). Defaults keep events 90 days, terminal incidents 180,
+  notifications 90, alert logs 180 and audit logs 365; set any window to `0`
+  to keep that category forever. Active incidents are never purged.
 - `SECRET_KEY` rotation invalidates JWTs, Fernet-encrypted Slack tokens,
   and (if `API_KEY_HASH_SECRET` is unset) every project API key. Rotate
   `API_KEY_HASH_SECRET` independently instead where possible.
+
+## 6. Scheduled maintenance
+
+Run retention from cron/systemd timers on the host (no worker process is
+needed):
+
+```bash
+# every day at 03:00
+0 3 * * * cd /srv/trazeiq && DJANGO_ENV=prod python manage.py purge_retention >>/var/log/trazeiq-retention.log 2>&1
+```
+
+Preview a run with `python manage.py purge_retention --dry-run`; override a
+window for one run with `--event-days`, `--incident-days`, etc. The command
+deletes in batches (`RETENTION_BATCH_SIZE`, default 5000) and is safe to run
+while the API is serving traffic.

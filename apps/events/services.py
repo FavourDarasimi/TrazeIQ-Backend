@@ -72,7 +72,12 @@ def _upsert_error_group(project, fp, title, now, fingerprint_version=2):
 
 
 def _reuse_open_incident(group, project, level, release="", endpoint=""):
-    """Reuse the group's active Incident, or auto-reopen a resolved/fix_verified one."""
+    """Reuse the group's active Incident, or auto-reopen a resolved/fix_verified one.
+
+    Ignored incidents stay ignored: re-occurrence is still recorded as an event
+    and bumps the group count, but it must not create a duplicate ticket or
+    silently un-ignore the incident an operator explicitly suppressed.
+    """
     # 1. Reuse existing open or investigating incident
     active = (
         Incident.objects.filter(
@@ -85,7 +90,19 @@ def _reuse_open_incident(group, project, level, release="", endpoint=""):
     if active is not None:
         return (active, False)
 
-    # 2. Reopen a previously resolved or fix_verified incident when error returns
+    # 2. Suppressed errors stay suppressed until an operator changes status.
+    ignored = (
+        Incident.objects.filter(
+            error_group=group,
+            status=Incident.Status.IGNORED,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if ignored is not None:
+        return (ignored, False)
+
+    # 3. Reopen a previously resolved or fix_verified incident when error returns
     past_incident = (
         Incident.objects.filter(
             error_group=group,

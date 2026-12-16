@@ -15,6 +15,7 @@ from apps.events.models import Event
 from apps.incidents.models import Incident
 from apps.incidents.selectors import latest_events_by_id
 from apps.incidents.serializers import IncidentOutputSerializer
+from trazeiq_backend.tasks import defer
 
 from . import pusher
 
@@ -51,12 +52,15 @@ def _incident_payload(incident: Incident, event: Event | None = None) -> dict:
 def publish_incident_event(
     incident: Incident, *, event_name: str, event: Event | None = None
 ) -> bool:
-    """Publish an incident lifecycle event (created/updated/resolved) to the
-    project channel. Best-effort: never raises."""
-    return pusher.publish(
+    """Queue an incident lifecycle event (created/updated/resolved) for the
+    project channel. The payload is serialized now; the network call runs off
+    the request path. Best-effort: never raises."""
+    payload = {"incident": _incident_payload(incident, event=event)}
+    return defer(
+        pusher.publish,
         project_channel(incident.project_id),
         event_name,
-        {"incident": _incident_payload(incident, event=event)},
+        payload,
     )
 
 

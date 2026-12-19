@@ -14,6 +14,8 @@ Run the suite with::
 
 from .dev import *  # noqa: F401,F403
 
+DJANGO_ENV = "test"
+
 # Disable external third-party calls during test runs
 PUSHER_APP_ID = ""
 PUSHER_KEY = ""

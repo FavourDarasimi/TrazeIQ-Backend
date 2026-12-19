@@ -11,6 +11,16 @@ class GoogleAuthTests(TestCase):
     def setUp(self):
         self.client = APIClient()
 
+    @override_settings(DJANGO_ENV="prod", GOOGLE_CLIENT_ID="")
+    def test_stub_is_disabled_outside_dev_or_test(self):
+        response = self.client.post(
+            "/api/v1/auth/google/",
+            {"email": "prod-stub@trazeiq.io"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(User.objects.filter(email="prod-stub@trazeiq.io").exists())
+
     def test_google_stub_signup_creates_verified_user(self):
         response = self.client.post(
             "/api/v1/auth/google/",

@@ -7,6 +7,8 @@ the environment; never hardcode values here.
 
 from .base import *  # noqa: F401,F403
 
+DJANGO_ENV = "dev"
+
 DEBUG = True
 
 # Swagger/OpenAPI docs are on in dev by default; set DJANGO_ENABLE_API_SCHEMA=False to hide.
@@ -43,6 +45,7 @@ connection_created.connect(
 )
 
 # OTP delivery in dev goes to the console log — no SMTP required. AUTH_DEV_OTP
-# (000000) is accepted for any user until real email delivery is configured.
+# (000000) is accepted for signup verification only (never password reset)
+# while email delivery is not configured.
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 DEFAULT_FROM_EMAIL = "TrazeIQ <no-reply@trazeiq.dev>"

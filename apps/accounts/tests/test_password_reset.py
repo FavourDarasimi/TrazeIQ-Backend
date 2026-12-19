@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from rest_framework.test import APIClient
 
 from django.core.cache import cache
@@ -33,6 +35,27 @@ class PasswordResetTests(TestCase):
             format="json",
         )
 
+    def _request_reset_code(self, payload=None):
+        """Request a reset code and capture the raw value from _notify.
+
+        Real codes are hashed before storage, so tests that intend to use the
+        actual emailed code must intercept delivery rather than guessing it.
+        """
+        captured = {}
+
+        def capture(otp, code):
+            captured["code"] = code
+
+        with patch("apps.accounts.services._notify", side_effect=capture):
+            response = self.client.post(
+                "/api/v1/auth/forgot-password/",
+                payload or {"email": EMAIL},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("code", captured)
+        return captured["code"]
+
     def test_forgot_password_unknown_email_is_silent(self):
         response = self.client.post(
             "/api/v1/auth/forgot-password/", {"email": "nobody@nowhere.io"}, format="json"
@@ -41,14 +64,11 @@ class PasswordResetTests(TestCase):
 
     @override_settings(AUTH_DEV_OTP="000000")
     def test_forgot_and_reset_password_flow(self):
-        forgot = self.client.post(
-            "/api/v1/auth/forgot-password/", {"email": EMAIL}, format="json"
-        )
-        self.assertEqual(forgot.status_code, 200)
+        code = self._request_reset_code()
 
         reset = self.client.post(
             "/api/v1/auth/reset-password/",
-            {"email": EMAIL, "otp": "000000", "new_password": "fresh9T!kz2"},
+            {"email": EMAIL, "otp": code, "new_password": "fresh9T!kz2"},
             format="json",
         )
         self.assertEqual(reset.status_code, 200)
@@ -69,26 +89,21 @@ class PasswordResetTests(TestCase):
 
     @override_settings(AUTH_DEV_OTP="000000")
     def test_symmetric_password_reset_flow(self):
-        req = self.client.post(
-            "/api/v1/auth/password-reset/request-otp/",
-            {"identifier": USERNAME},
-            format="json",
-        )
-        self.assertEqual(req.status_code, 200)
+        code = self._request_reset_code({"identifier": USERNAME})
 
         verify = self.client.post(
             "/api/v1/auth/password-reset/verify-otp/",
-            {"identifier": USERNAME, "otp": "000000"},
+            {"identifier": USERNAME, "otp": code},
             format="json",
         )
         self.assertEqual(verify.status_code, 200)
-        self.assertEqual(verify.json()["data"]["reset_token"], "000000")
+        self.assertEqual(verify.json()["data"]["reset_token"], code)
 
         complete = self.client.post(
             "/api/v1/auth/password-reset/complete/",
             {
                 "identifier": USERNAME,
-                "reset_token": "000000",
+                "reset_token": code,
                 "new_password": "newSecurePass2026!",
                 "confirm_password": "newSecurePass2026!",
             },
@@ -102,3 +117,23 @@ class PasswordResetTests(TestCase):
             format="json",
         )
         self.assertEqual(login.status_code, 200)
+    @override_settings(AUTH_DEV_OTP="000000")
+    def test_dev_otp_is_rejected_for_password_reset(self):
+        # A real reset code exists, so this is not an "unknown email" path.
+        self._request_reset_code()
+
+        verify = self.client.post(
+            "/api/v1/auth/password-reset/verify-otp/",
+            {"email": EMAIL, "otp": "000000"},
+            format="json",
+        )
+        self.assertEqual(verify.status_code, 400)
+        self.assertEqual(verify.data["error"]["code"], "OTP_INVALID")
+
+        reset = self.client.post(
+            "/api/v1/auth/reset-password/",
+            {"email": EMAIL, "otp": "000000", "new_password": "fresh9T!kz2"},
+            format="json",
+        )
+        self.assertEqual(reset.status_code, 400)
+        self.assertEqual(reset.data["error"]["code"], "OTP_INVALID")

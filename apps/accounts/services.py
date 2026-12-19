@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .dev_auth import google_stub_active
 from .models import OTPCode, OTPPurpose, RegistrationToken, User
 from .selectors import (
     get_live_email_otp,
@@ -243,8 +244,10 @@ def google_authenticate(email: str, id_token: str, name: str) -> User:
             raise ValueError("Could not read an email from the Google token.")
         sub = payload.get("sub")
         name = payload.get("name") or ""
-    else:
+    elif google_stub_active():
         sub = None
+    else:
+        raise ValueError("Google sign-in is not configured.")
 
     user = (
         get_user_by_google_sub(sub)
@@ -279,10 +282,6 @@ def forgot_password(email: str) -> None:
 
 def verify_password_reset_otp(email: str, code: str) -> tuple[bool, str]:
     """Verify that a password reset OTP is valid without consuming it immediately."""
-    dev_otp = getattr(settings, "AUTH_DEV_OTP", "")
-    if dev_otp and code == dev_otp:
-        return True, "verified"
-
     user = get_user_by_email(email)
     if user is None:
         return False, "invalid"

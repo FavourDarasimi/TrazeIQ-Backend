@@ -10,6 +10,8 @@ from .base import *  # noqa: F401,F403
 
 from django.core.exceptions import ImproperlyConfigured
 
+DJANGO_ENV = "prod"
+
 DEBUG = env.bool("DJANGO_DEBUG", default=False)
 
 # API docs stay off in production; opt in only if you really want to publish
@@ -68,6 +70,23 @@ if "console" in EMAIL_BACKEND or "dummy" in EMAIL_BACKEND or (
     )
 
 AUTH_COOKIE_SECURE = env.bool("AUTH_COOKIE_SECURE", default=True)
+
+# ---- No development auth shortcuts in production ----
+# Re-read directly from env (rather than trusting the base-module copy) so a
+# stale/misconfigured process cannot boot with either bypass enabled.
+AUTH_DEV_OTP = env("AUTH_DEV_OTP", default="")
+if AUTH_DEV_OTP:
+    raise ImproperlyConfigured(
+        "AUTH_DEV_OTP must be empty in production: a fixed code bypasses "
+        "signup email verification. Remove it from the environment."
+    )
+
+GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", default="")
+if not GOOGLE_CLIENT_ID:
+    raise ImproperlyConfigured(
+        "GOOGLE_CLIENT_ID is required in production: without it Google "
+        "sign-in would fall back to the email-only development stub."
+    )
 
 # ---- Production hardening (Phase 5D) ----
 # HTTPS everywhere: redirect plain HTTP to HTTPS and tell browsers to only

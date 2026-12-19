@@ -30,6 +30,8 @@ _BASE_ENV = {
     "POSTGRES_USER": "postgres",
     "POSTGRES_PASSWORD": "test-only",
     "EMAIL_HOST": "smtp.example.com",
+    "AUTH_DEV_OTP": "",
+    "GOOGLE_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
 }
 
 
@@ -110,6 +112,40 @@ class ProdSecurityTests(SimpleTestCase):
                 else:
                     importlib.import_module(_PROD_MODULE)
         sys.modules.pop(_PROD_MODULE, None)
+
+    def test_dev_otp_fails_fast(self):
+        with mock.patch.dict(
+            os.environ, {**_BASE_ENV, "AUTH_DEV_OTP": "000000"}, clear=True
+        ):
+            with self.assertRaises(ImproperlyConfigured) as ctx:
+                if _PROD_MODULE in sys.modules:
+                    importlib.reload(sys.modules[_PROD_MODULE])
+                else:
+                    importlib.import_module(_PROD_MODULE)
+            self.assertIn("AUTH_DEV_OTP", str(ctx.exception))
+        sys.modules.pop(_PROD_MODULE, None)
+
+    def test_missing_google_client_id_fails_fast(self):
+        env = dict(_BASE_ENV)
+        del env["GOOGLE_CLIENT_ID"]
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(ImproperlyConfigured) as ctx:
+                if _PROD_MODULE in sys.modules:
+                    importlib.reload(sys.modules[_PROD_MODULE])
+                else:
+                    importlib.import_module(_PROD_MODULE)
+            self.assertIn("GOOGLE_CLIENT_ID", str(ctx.exception))
+        sys.modules.pop(_PROD_MODULE, None)
+
+    def test_empty_dev_otp_and_google_client_id_boot(self):
+        settings = _load_prod(
+            {
+                "AUTH_DEV_OTP": "",
+                "GOOGLE_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
+            }
+        )
+        self.assertEqual(settings.AUTH_DEV_OTP, "")
+        self.assertTrue(settings.GOOGLE_CLIENT_ID)
 
     def test_proxy_header_opt_in_only(self):
         settings = _load_prod()

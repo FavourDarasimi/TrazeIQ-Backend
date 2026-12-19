@@ -29,13 +29,15 @@ Required in prod — the server **fails fast** at boot if any are missing:
 | `POSTGRES_HOST` / `POSTGRES_PORT` | host, `5432` |
 | `DJANGO_CORS_ALLOWED_ORIGINS` | `https://app.yourdomain.com` |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://app.yourdomain.com,https://api.yourdomain.com` |
+| `GOOGLE_CLIENT_ID` | your Google OAuth web client ID |
 
 Production essentials (wrong values here are the usual day-one outage):
 
-- `AUTH_DEV_OTP` — **leave blank**. Any value is accepted as a universal
-  login-bypass OTP for every account.
-- `GOOGLE_CLIENT_ID` — set it, or Google sign-in runs in trust-any-email
-  stub mode.
+- `AUTH_DEV_OTP` — **must be blank**. Prod refuses to boot if it is set.
+  In dev/test only, it is accepted for signup OTP verification (never for
+  password reset).
+- `GOOGLE_CLIENT_ID` — **required**; prod refuses to boot if it is empty.
+  In dev/test only, an empty value enables the trust-any-email Google stub.
 - `API_KEY_HASH_SECRET` — set a distinct value (falls back to
   `DJANGO_SECRET_KEY`, coupling API-key hashes to secret rotation).
 - `APP_BASE_URL` — the real `https://` frontend URL (incident links in
@@ -87,8 +89,9 @@ then gunicorn as above. Point a load-balancer health probe at
 
 - Create the operator account for the staff-only `/api/v1/admin/*`
   monitoring API: `python manage.py createsuperuser` (grants `is_staff`).
-- Confirm `AUTH_DEV_OTP` is empty and `POST /api/v1/auth/google/` verifies
-  real tokens (`GOOGLE_CLIENT_ID` set).
+- Confirm prod boots with `AUTH_DEV_OTP` empty and `GOOGLE_CLIENT_ID` set;
+  `POST /api/v1/auth/google/` verifies real tokens (the dev stub and fixed
+  signup OTP are refused at startup in prod).
 
 ## 5. Know your limits (single-process design)
 

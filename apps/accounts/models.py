@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from trazeiq_backend.models import UUIDModel
 
+from .dev_auth import dev_otp_active
 from .utils import hash_code
 from .validators import validate_username
 
@@ -87,9 +88,10 @@ class OTPPurpose(models.TextChoices):
 class OTPCode(UUIDModel):
     """A 6-digit verification code, stored only as a hash.
 
-    Delivery is email-first. While ``settings.AUTH_DEV_OTP`` is set (e.g.
-    ``000000``), that code is additionally accepted so the flow works before
-    real email delivery is wired up.
+    Delivery is email-first. In dev/test only, ``settings.AUTH_DEV_OTP``
+    (e.g. ``000000``) is additionally accepted for signup verification so the
+    flow works before real email delivery is wired up. It is never accepted
+    for password reset.
 
     Two keying modes:
 
@@ -124,9 +126,10 @@ class OTPCode(UUIDModel):
         return timezone.now() >= self.expires_at
 
     def matches(self, code: str) -> bool:
-        dev_otp = getattr(settings, "AUTH_DEV_OTP", "")
-        if dev_otp and secrets.compare_digest(code, dev_otp):
-            return True
+        if self.purpose == OTPPurpose.EMAIL_VERIFICATION and dev_otp_active():
+            dev_otp = getattr(settings, "AUTH_DEV_OTP", "")
+            if secrets.compare_digest(code, dev_otp):
+                return True
         return secrets.compare_digest(self.code_hash, hash_code(code))
 
 

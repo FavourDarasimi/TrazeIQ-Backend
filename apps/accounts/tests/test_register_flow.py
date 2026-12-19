@@ -54,6 +54,13 @@ class RegistrationFlowTests(TestCase):
             verified.data["data"]["registration_token"], username=username
         )
 
+    @override_settings(AUTH_DEV_OTP="000000", DJANGO_ENV="prod")
+    def test_dev_otp_only_works_in_dev_or_test(self):
+        self.request_code()
+        verified = self.verify_code()
+        self.assertEqual(verified.status_code, 400)
+        self.assertEqual(verified.data["error"]["code"], "OTP_INVALID")
+
     @override_settings(AUTH_DEV_OTP="000000")
     def test_request_otp_creates_no_user_and_emails_code(self):
         response = self.request_code()

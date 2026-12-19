@@ -125,8 +125,9 @@ AUTH_COOKIE_SAMESITE = env("AUTH_COOKIE_SAMESITE", default="Lax")
 AUTH_ACCESS_COOKIE_NAME = "trazeiq_access"
 AUTH_ACCESS_COOKIE_MAX_AGE = 15 * 60  # matches ACCESS_TOKEN_LIFETIME
 
-# When AUTH_DEV_OTP is set (e.g. "000000"), OTP verification accepts this code
-# for any user — dev/demo bypass until real email delivery is configured.
+# Development-only signup OTP bypass (e.g. "000000"). Honored only when
+# DJANGO_ENV is dev/test and only for signup verification — never password
+# reset. prod.py refuses to boot when this is non-empty.
 AUTH_DEV_OTP = env("AUTH_DEV_OTP", default="")
 AUTH_OTP_TTL_MINUTES = env.int("AUTH_OTP_TTL_MINUTES", default=10)
 AUTH_OTP_MAX_ATTEMPTS = env.int("AUTH_OTP_MAX_ATTEMPTS", default=5)
@@ -192,7 +193,8 @@ AXES_NEVER_LOCKOUT_WHITELIST = []
 SILENCED_SYSTEM_CHECKS = ["axes.W002", "axes.W003"]
 
 # ---- Google sign-in ----
-# Empty in dev: /auth/google/ runs in stub mode (no token verification).
+# Empty in dev/test: /auth/google/ runs in stub mode (no token verification).
+# Required in prod: prod.py refuses to boot when this is empty.
 GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", default="")
 
 # ---- Team invites (Phase 4A) ----

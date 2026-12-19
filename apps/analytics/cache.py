@@ -12,6 +12,7 @@ Every cached payload carries the cold-compute time so we can log the time
 saved on a cache hit (DoD: measure query time saved vs the uncached path).
 """
 
+import hashlib
 import logging
 import time
 
@@ -47,26 +48,52 @@ def _project_versions(project_ids) -> list[int]:
     return [cache.get(f"{_VERSION_PREFIX}{pid}") or 0 for pid in project_ids]
 
 
-def build_dashboard_key(kind: str, project_ids, range_: str | None = None) -> str:
+def _access_scope(access_ids) -> str:
+    """A stable hash of the caller's accessible project set.
+
+    Two callers with different access can never share a cache entry, even if
+    they happen to request the same project id. Membership changes therefore
+    also move the key (a removed member's old entry is never served again).
+    """
+    ids = sorted(str(pid) for pid in access_ids)
+    return hashlib.sha256(":".join(ids).encode("utf-8")).hexdigest()
+
+
+def build_dashboard_key(
+    kind: str,
+    project_ids,
+    range_: str | None = None,
+    access_ids=None,
+) -> str:
     """The cache key for one aggregate: kind + sorted project ids + their
-    current versions (+ range for time-series stats). Bumping any project's
+    current versions (+ range for time-series stats) (+ a hash of the
+    caller's accessible project set when provided). Bumping any project's
     version changes this key, so stale entries are orphaned, not served."""
     ids = sorted(str(pid) for pid in project_ids)
     versions = _project_versions(ids)
     key = f"dashboard:{kind}:{':'.join(ids)}:v{':'.join(map(str, versions))}"
+    if access_ids is not None:
+        key += f":access:{_access_scope(access_ids)}"
     if range_:
         key += f":{range_}"
     return key
 
 
-def cached_dashboard(kind: str, project_ids, range_: str | None, compute) -> dict:
+def cached_dashboard(
+    kind: str,
+    project_ids,
+    range_: str | None,
+    compute,
+    access_ids=None,
+) -> dict:
     """Return the cached aggregate, populating it on a miss.
 
     ``compute`` is a zero-arg callable performing the (expensive) query. On a
     hit we log the cold time we avoided; on a miss we time the compute and log
-    it as the baseline.
+    it as the baseline. ``access_ids`` scopes the key to the caller's
+    accessible project set (views resolve it after membership validation).
     """
-    key = build_dashboard_key(kind, project_ids, range_)
+    key = build_dashboard_key(kind, project_ids, range_, access_ids=access_ids)
     hit = cache.get(key)
     if hit is not None:
         logger.info(

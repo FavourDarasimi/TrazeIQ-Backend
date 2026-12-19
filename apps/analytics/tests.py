@@ -183,7 +183,7 @@ class DashboardAnalyticsTestCase(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertFalse(res.data["success"])
 
-    def test_foreign_project_narrows_to_empty(self):
+    def test_foreign_project_returns_404(self):
         stranger = User.objects.create_user(
             email="stranger@example.com",
             username="stranger",
@@ -197,14 +197,12 @@ class DashboardAnalyticsTestCase(TestCase):
         res = self.client.get(
             "/api/v1/dashboard/overview/?project_id=%s" % foreign.id
         )
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data["data"]["overview"]["events_24h"], 0)
+        self.assertEqual(res.status_code, 404)
 
         res = self.client.get(
             "/api/v1/dashboard/stats/?project_id=%s&range=24h" % foreign.id
         )
-        points = res.data["data"]["stats"]["points"]
-        self.assertFalse(any(point["events"] for point in points))
+        self.assertEqual(res.status_code, 404)
 
     def test_overview_served_from_cache_and_invalidated_on_event(self):
         # Patch the selector (imported into views) so we can count cold
@@ -510,10 +508,7 @@ class ServicesHealthTestCase(TestCase):
         res = self.client.get(
             "/api/v1/services/health/?project_id=%s" % foreign.id
         )
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(
-            res.json()["data"]["catalog"]["summary"]["total_services"], 0
-        )
+        self.assertEqual(res.status_code, 404)
 
     def test_invalid_range_rejected(self):
         res = self.client.get(
@@ -553,3 +548,147 @@ class ServicesHealthTestCase(TestCase):
             fingerprint="fp-svc-%s" % message,
             service="payment-api",
         )
+
+class DashboardCacheTenantIsolationTestCase(TestCase):
+    """Cache must never turn a cross-tenant request into a 200 with data."""
+
+    def setUp(self):
+        cache.clear()
+        self.owner = User.objects.create_user(
+            email="cache-owner@example.com",
+            username="cache-owner",
+            password=PASSWORD,
+            email_verified=True,
+        )
+        self.org = Organization.objects.create(name="Cache Owner Org", owner=self.owner)
+        Membership.objects.create(
+            user=self.owner, organization=self.org, role=MembershipRole.OWNER
+        )
+        self.project = Project.objects.create(organization=self.org, name="Owner API")
+        self.sibling = Project.objects.create(
+            organization=self.org, name="Owner Sibling"
+        )
+
+        self.member = User.objects.create_user(
+            email="cache-member@example.com",
+            username="cache-member",
+            password=PASSWORD,
+            email_verified=True,
+        )
+        Membership.objects.create(
+            user=self.member,
+            organization=self.org,
+            role=MembershipRole.VIEWER,
+        )
+
+        self.outsider = User.objects.create_user(
+            email="cache-outsider@example.com",
+            username="cache-outsider",
+            password=PASSWORD,
+            email_verified=True,
+        )
+        self.foreign_org = Organization.objects.create(
+            name="Outsider Org", owner=self.outsider
+        )
+        Membership.objects.create(
+            user=self.outsider,
+            organization=self.foreign_org,
+            role=MembershipRole.OWNER,
+        )
+        self.foreign_project = Project.objects.create(
+            organization=self.foreign_org, name="Outsider API"
+        )
+
+        self.client = APIClient()
+
+    def _ingest(self, project, message, level="error"):
+        return ingest_event(
+            project,
+            message=message,
+            level=level,
+            service="cache-svc",
+            environment="production",
+        )
+
+    def _endpoints(self, project):
+        return (
+            "/api/v1/dashboard/overview/?project_id=%s" % project.id,
+            "/api/v1/dashboard/stats/?range=24h&project_id=%s" % project.id,
+            "/api/v1/services/health/?project_id=%s" % project.id,
+        )
+
+    def _assert_404_on_all(self, project):
+        for path in self._endpoints(project):
+            res = self.client.get(path)
+            self.assertEqual(res.status_code, 404, path)
+            self.assertFalse(res.data["success"], path)
+
+    def test_foreign_project_returns_404_after_owner_warms_cache(self):
+        self._ingest(self.project, "OwnerSecretError", level="fatal")
+        self.client.force_authenticate(user=self.owner)
+        for path in self._endpoints(self.project):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+
+        self.client.force_authenticate(user=self.outsider)
+        self._assert_404_on_all(self.project)
+
+    def test_outsider_own_project_still_returns_its_own_data(self):
+        self._ingest(self.project, "OwnerSecretError", level="fatal")
+        self._ingest(self.foreign_project, "OutsiderOwnError", level="error")
+        self.client.force_authenticate(user=self.owner)
+        for path in self._endpoints(self.project):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+
+        self.client.force_authenticate(user=self.outsider)
+        overview = self.client.get(
+            "/api/v1/dashboard/overview/?project_id=%s" % self.foreign_project.id
+        )
+        self.assertEqual(overview.status_code, 200)
+        self.assertEqual(overview.data["data"]["overview"]["events_24h"], 1)
+        stats = self.client.get(
+            "/api/v1/dashboard/stats/?range=24h&project_id=%s"
+            % self.foreign_project.id
+        )
+        self.assertEqual(stats.status_code, 200)
+        self.assertEqual(
+            sum(point["events"] for point in stats.data["data"]["stats"]["points"]),
+            1,
+        )
+        services = self.client.get(
+            "/api/v1/services/health/?project_id=%s" % self.foreign_project.id
+        )
+        self.assertEqual(services.status_code, 200)
+        self.assertEqual(
+            services.data["data"]["catalog"]["summary"]["events"], 1
+        )
+
+    def test_removed_member_loses_access_even_with_warm_cache(self):
+        self._ingest(self.project, "MemberVisibleError", level="error")
+        self.client.force_authenticate(user=self.member)
+        for path in self._endpoints(self.project):
+            self.assertEqual(self.client.get(path).status_code, 200, path)
+
+        Membership.objects.filter(
+            user=self.member, organization=self.org
+        ).delete()
+
+        self._assert_404_on_all(self.project)
+
+    def test_cache_key_includes_accessible_project_set(self):
+        narrow = build_dashboard_key(
+            "overview", [self.project.id], None, access_ids=[self.project.id]
+        )
+        broad = build_dashboard_key(
+            "overview",
+            [self.project.id],
+            None,
+            access_ids=[self.project.id, self.sibling.id],
+        )
+        self.assertNotEqual(narrow, broad)
+        same_set_reordered = build_dashboard_key(
+            "overview",
+            [self.project.id],
+            None,
+            access_ids=[self.sibling.id, self.project.id],
+        )
+        self.assertEqual(broad, same_set_reordered)

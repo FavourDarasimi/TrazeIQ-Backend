@@ -8,9 +8,9 @@ from uuid import UUID
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 
-from apps.projects.models import Project
+from apps.projects.selectors import list_projects_for_user
 from trazeiq_backend.responses import api_success, envelope_schema
 
 from .cache import cached_dashboard
@@ -22,6 +22,7 @@ from .selectors import (
 )
 
 VALID_RANGES = set(RANGE_BUCKETS)
+PROJECT_NOT_FOUND = "This project does not exist."
 
 
 def _project_id(request) -> UUID | None:
@@ -48,21 +49,26 @@ def _require_project_id(request) -> UUID:
     return pid
 
 
-def _request_project_scope(request, project_id: UUID | None) -> list[UUID]:
-    """The project ids whose versions belong in the cache key.
+def _request_project_scope(
+    request, project_id: UUID | None
+) -> tuple[list[UUID], list[UUID]]:
+    """Resolve the requested project(s) against membership before any cache.
 
-    Project-scoped requests cache under that one project; unscoped requests
-    key on every project the caller can see. The selector still enforces
-    membership, so a foreign ``project_id`` resolves to an empty (correct)
-    aggregate and never leaks another tenant's data.
+    Returns ``(project_ids, accessible_ids)``. A foreign/unknown ``project_id``
+    raises 404 — the same contract as every other cross-tenant route — instead
+    of caching an empty aggregate or serving another tenant's warm entry.
+    ``accessible_ids`` is folded into the cache key so callers with different
+    access never share an entry. Unscoped requests aggregate over the
+    accessible set.
     """
-    if project_id is not None:
-        return [project_id]
-    return list(
-        Project.objects.filter(
-            organization__memberships__user=request.user
-        ).values_list("id", flat=True)
+    accessible_ids = list(
+        list_projects_for_user(request.user).values_list("id", flat=True)
     )
+    if project_id is not None:
+        if project_id not in accessible_ids:
+            raise NotFound(PROJECT_NOT_FOUND)
+        return [project_id], accessible_ids
+    return accessible_ids, accessible_ids
 
 
 class DashboardOverviewView(APIView):
@@ -116,12 +122,13 @@ class DashboardOverviewView(APIView):
     )
     def get(self, request):
         project_id = _require_project_id(request)
-        project_ids = _request_project_scope(request, project_id)
+        project_ids, accessible_ids = _request_project_scope(request, project_id)
         overview = cached_dashboard(
             "overview",
             project_ids,
             None,
             lambda: overview_for_user(request.user, project_id=project_id),
+            access_ids=accessible_ids,
         )
         return api_success({"overview": overview})
 
@@ -161,7 +168,7 @@ class DashboardStatsView(APIView):
                 {"range": [f"Must be one of: {', '.join(sorted(VALID_RANGES))}."]}
             )
         project_id = _require_project_id(request)
-        project_ids = _request_project_scope(request, project_id)
+        project_ids, accessible_ids = _request_project_scope(request, project_id)
         points = cached_dashboard(
             "stats",
             project_ids,
@@ -169,6 +176,7 @@ class DashboardStatsView(APIView):
             lambda: stats_for_user(
                 request.user, project_id=project_id, range_=range_
             ),
+            access_ids=accessible_ids,
         )
         return api_success({"stats": {"range": range_, "points": points}})
 
@@ -236,7 +244,7 @@ class ServicesHealthView(APIView):
                 {"range": [f"Must be one of: {', '.join(sorted(VALID_RANGES))}."]}
             )
         project_id = _require_project_id(request)
-        project_ids = _request_project_scope(request, project_id)
+        project_ids, accessible_ids = _request_project_scope(request, project_id)
         catalog = cached_dashboard(
             "services",
             project_ids,
@@ -244,5 +252,6 @@ class ServicesHealthView(APIView):
             lambda: services_health_for_user(
                 request.user, project_id=project_id, range_=range_
             ),
+            access_ids=accessible_ids,
         )
         return api_success({"catalog": catalog})
